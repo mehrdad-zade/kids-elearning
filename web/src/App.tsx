@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, SessionLogger, type GameEvent, type Profile, type Rewards, type TextRow } from "./lib/api";
+import { api, SessionLogger, type DressUpStatus, type GameEvent, type Profile, type Rewards, type TextRow } from "./lib/api";
 import { buildModel } from "./lib/textModel";
 import { generateSet, type Question } from "./lib/mathGen";
 import { BUILTIN_IMAGES, builtinSvgUrl } from "./lib/builtinImages";
@@ -9,6 +9,7 @@ import ReadingPanel, { type ReadingResult } from "./components/ReadingPanel";
 import MathPanel from "./components/MathPanel";
 import PuzzleBoard from "./components/PuzzleBoard";
 import ParentArea, { PhoneLink } from "./components/ParentArea";
+import DressUpGame from "./components/DressUpGame";
 
 function useNarrow() {
   const q = "(max-width: 900px)";
@@ -23,12 +24,12 @@ function useNarrow() {
 }
 const isTouch = () => window.matchMedia("(pointer: coarse)").matches;
 
-type Mode = "reading" | "math";
+type Mode = "reading" | "math" | "dressup";
 const STICKERS = ["🌟", "🦄", "🚀", "🌈", "🐬", "🦖", "🍦", "🏆", "🎈", "🐞", "🌻", "👑", "🐳", "🎨", "🍓", "🦋"];
 
 interface Activity {
   key: number;
-  kind: Mode;
+  kind: "reading" | "math";
   imageKey: string;
   imageTitle: string;
   seed: number;
@@ -79,6 +80,18 @@ export default function App() {
   const summary = useRef({ accuracy: null as number | null, durationMs: 0, stars: 0 });
 
   const profile = profiles?.find((p) => p.id === activeId) ?? null;
+  const dressUpOn = !!profile?.settings.games.dressUp;
+  const unlockRule = !!profile?.settings.games.unlockAfterLearning;
+  // Kept with its profile id, so one child's unlock never shows for another.
+  const [dress, setDress] = useState<{ profileId: number; status: DressUpStatus } | null>(null);
+  const dressRef = useRef(dress);
+  const [justUnlocked, setJustUnlocked] = useState(false);
+  const dressStatus = dress && dress.profileId === profile?.id ? dress.status : null;
+  const dressUpOpen = dressUpOn && !!dressStatus?.unlocked;
+  // Fall back to reading if Dress Up was the last mode used but it is hidden or locked now.
+  useEffect(() => {
+    if (profile && mode === "dressup" && (!dressUpOn || (dressStatus && !dressStatus.unlocked))) setMode("reading");
+  }, [profile?.id, dressUpOn, dressStatus, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadProfiles = useCallback(async () => {
     const ps = await api.profiles();
@@ -100,6 +113,31 @@ export default function App() {
     if (profile) api.rewards(profile.id).then(setRewards);
   }, [profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const loadDressUp = useCallback(
+    async (celebrate = false) => {
+      if (!profile || !dressUpOn) return;
+      const locked: DressUpStatus = { unlocked: false, readingDone: false, mathDone: false, msToday: 0 };
+      const status = await api.dressUp(profile.id).catch(() => null);
+      const known = dressRef.current?.profileId === profile.id ? dressRef.current : null;
+      if (celebrate && status?.unlocked && known && !known.status.unlocked) setJustUnlocked(true);
+      dressRef.current = status ? { profileId: profile.id, status } : known ?? { profileId: profile.id, status: locked };
+      setDress(dressRef.current);
+    },
+    [profile?.id, dressUpOn], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  useEffect(() => {
+    setJustUnlocked(false);
+    loadDressUp();
+    // It locks again on a new day, and another device may have finished a session.
+    const onShow = () => document.visibilityState === "visible" && loadDressUp();
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, [loadDressUp, unlockRule]);
+  const afterFinish = useCallback(() => {
+    loadRewards();
+    loadDressUp(true);
+  }, [loadRewards, loadDressUp]);
+
   useEffect(() => {
     if (activeId) lsSet("activeProfile", String(activeId));
   }, [activeId]);
@@ -117,7 +155,7 @@ export default function App() {
   };
 
   const start = useCallback(
-    async (kind: Mode, text?: TextRow) => {
+    async (kind: "reading" | "math", text?: TextRow) => {
       if (!profile) return;
       stopSpeaking();
       logger.current?.close();
@@ -150,7 +188,12 @@ export default function App() {
     if (!profile) return;
     loadRewards();
     loadTexts().then((t) => {
-      if (mode === "math") start("math");
+      if (mode === "dressup") {
+        stopSpeaking();
+        logger.current?.close();
+        logger.current = null;
+        setActivity(null);
+      } else if (mode === "math") start("math");
       else {
         const last = Number(lsGet(`lastText:${profile.id}`));
         const text = t.find((x) => x.id === last) ?? t[0];
@@ -166,21 +209,21 @@ export default function App() {
     if (!logger.current || !activity) return;
     logger.current
       .finish({ ...summary.current, piecesEarned: earned, completedPuzzle, pieces: activity.pieces, puzzleTitle: activity.imageTitle })
-      .then(loadRewards);
+      .then(afterFinish);
   };
   const onDone = useCallback(
     (r: ReadingResult) => {
       summary.current = { accuracy: r.accuracy, durationMs: r.durationMs, stars: r.stars };
       setResult(r);
-      // On a phone, hop over to the puzzle after the celebration so she can place her pieces.
+      // On a phone, hop over to the puzzle after the celebration so the child can place the pieces.
       setTimeout(() => setMobileView("puzzle"), 2500);
       if (logger.current && activity) {
         logger.current
           .finish({ ...summary.current, piecesEarned: activity.pieces, completedPuzzle: puzzleDone, pieces: activity.pieces, puzzleTitle: activity.imageTitle })
-          .then(loadRewards);
+          .then(afterFinish);
       }
     },
-    [activity, puzzleDone, loadRewards],
+    [activity, puzzleDone, afterFinish],
   );
   const onPuzzleComplete = () => {
     setPuzzleDone(true);
@@ -243,6 +286,16 @@ export default function App() {
         <nav className="modes">
           <button className={mode === "reading" ? "active" : ""} onClick={() => setMode("reading")}>📖 Read &amp; Type</button>
           <button className={mode === "math" ? "active" : ""} onClick={() => setMode("math")}>➕ Math</button>
+          {dressUpOn && (
+            <button
+              className={mode === "dressup" ? "active" : ""}
+              disabled={!dressUpOpen}
+              title={dressUpOpen ? "Dress Up" : "Finish a reading and a math session to open Dress Up"}
+              onClick={() => { setJustUnlocked(false); setMode("dressup"); }}
+            >
+              {dressUpOpen ? "👗 Dress Up" : <>🔒 Dress Up {dressStatus && <span className="unlock-steps">{dressStatus.readingDone ? "✅" : "⬜"}📖 {dressStatus.mathDone ? "✅" : "⬜"}➕</span>}</>}
+            </button>
+          )}
         </nav>
         <div className="rewards">
           <span title="Stars">⭐ {rewards?.stars ?? 0}</span>
@@ -253,6 +306,19 @@ export default function App() {
         </div>
       </header>
 
+      {justUnlocked && dressUpOpen && mode !== "dressup" && (
+        <div className="unlock-toast" role="status">
+          <span>🎉 You did your reading and math! Dress Up is open!</span>
+          <button className="big-btn play" onClick={() => { setJustUnlocked(false); setMode("dressup"); }}>👗 Play</button>
+          <button onClick={() => setJustUnlocked(false)}>Later</button>
+        </div>
+      )}
+
+      {mode === "dressup" && dressUpOn ? (
+        <main className="dressup-main">
+          {dressUpOpen && <DressUpGame key={profile.id} profile={profile} onLeave={setMode} />}
+        </main>
+      ) : (
       <main className={`split ${narrow ? `mobile show-${mobileView}` : ""}`}>
         <section className="left">
           {mode === "reading" && (
@@ -327,8 +393,9 @@ export default function App() {
           {puzzleDone && <Confetti />}
         </section>
       </main>
+      )}
 
-      {narrow && activity && (
+      {narrow && activity && mode !== "dressup" && (
         <nav className="mobile-switch">
           <button className={mobileView === "activity" ? "active" : ""} onClick={() => setMobileView("activity")}>
             {mode === "math" ? "➕ Math" : "📖 Story"}
@@ -394,7 +461,7 @@ function NewStoryDialog({ profile, onClose, onReady }: { profile: Profile; onClo
         </div>
         <div className="row">
           <button className="big-btn play" disabled={busy} onClick={() => gen(false)}>{busy ? "Writing…" : "✨ Make a story"}</button>
-          <button className="big-btn" disabled={busy} onClick={() => gen(true)} title="Uses the words she missed most recently">🎯 Practice tricky words</button>
+          <button className="big-btn" disabled={busy} onClick={() => gen(true)} title="Uses the words you missed most recently">🎯 Practice tricky words</button>
         </div>
         {err && <p className="error">{err}</p>}
         <hr />

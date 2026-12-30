@@ -9,6 +9,7 @@ A local web app for practicing reading, typing and math. It is built for one or 
   - Capital letters and punctuation are taught according to the settings.
 - **Math mode:** a configurable set of 10 questions, such as `2 + 3 = ?` or `2 + ? + 4 = 9`, with dot and number-line helpers.
 - **Right half:** a jigsaw puzzle. Every finished word (or right answer) earns one piece to drag into place.
+- **👗 Dress Up:** a dress-up game with 12 code-drawn dolls, each with her own face, body and signature outfit. Every item fits every doll. It opens each day once the child finishes one reading and one math session. Kids pick hair, dresses, tops and skirts, shoes, crowns, extras and places, recolor each item, try 🎲 Surprise me, and save looks to a gallery. Everything is free. Parents can hide the game, turn off the unlock rule or set a daily time limit for each child (⚙ Parents → 🎮 Games).
 
 Everything runs on your Mac: Node + SQLite, with no containers. Speech uses macOS's built-in `say` voices.
 
@@ -32,10 +33,10 @@ Other modes:
 - `npm test`: run the tests
 
 ### On a phone or tablet
-When the app starts, the terminal prints a 📱 link (e.g. `http://10.0.0.71:5173`) and a QR code. The phone must be on the **same Wi-Fi** as the Mac. The same QR code is under ⚙ Parents → 📱 Phone.
+When the app starts, the terminal prints a 📱 link (e.g. `http://192.168.1.20:5173`) and a QR code. The phone must be on the **same Wi-Fi** as the Mac. The same QR code is under ⚙ Parents → 📱 Phone.
 
 - **Speech:** it uses the Mac's voices and plays on the phone.
-- **Typing:** on a phone, she types on the app's own on-screen keyboard.
+- **Typing:** on a phone, kids type on the app's own on-screen keyboard.
 - **Puzzle:** use the 📖 Story / 🧩 Puzzle switch at the bottom.
 - **Firewall:** the first time, macOS may ask whether "node" can accept incoming connections. Click **Allow**.
 - **Turning it off:** set `LAN_ACCESS=False` in `.env` to make the app reachable only from the Mac.
@@ -57,6 +58,7 @@ Restart `./run.sh` after editing `.env`.
    - reading and voice settings
    - the math question mix
    - puzzle difficulty and your own photos
+   - games: show or hide Dress Up, unlock it only after reading and math, and a daily time limit
    - the text library
    - progress stats
    - a parent PIN
@@ -73,7 +75,7 @@ Story prompts take into account:
 - age, sentence count, longest word length and topics
 - sight words
 - the child's name
-- the words she has missed recently (**🎯 Practice tricky words**)
+- the words the child has missed recently (**🎯 Practice tricky words**)
 
 ## Data
 Everything lives in `data/`:

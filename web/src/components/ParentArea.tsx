@@ -5,7 +5,7 @@ import { generateSet, questionText, slotLabel } from "../lib/mathGen";
 import { speak } from "../lib/speech";
 import { BUILTIN_IMAGES, builtinSvgUrl } from "../lib/builtinImages";
 
-type Tab = "kids" | "reading" | "math" | "puzzle" | "texts" | "progress" | "phone" | "pin";
+type Tab = "kids" | "reading" | "math" | "puzzle" | "games" | "texts" | "progress" | "phone" | "pin";
 const AVATARS = ["🦄", "🐱", "🐶", "🦊", "🐼", "🐸", "🦁", "🐰", "🐧", "🦖", "🐙", "🦋"];
 
 interface Props {
@@ -94,6 +94,7 @@ export default function ParentArea({ profiles, activeId, onClose, onProfilesChan
               ["reading", "📖 Reading"],
               ["math", "➕ Math"],
               ["puzzle", "🧩 Puzzle & pictures"],
+              ["games", "🎮 Games"],
               ["texts", "📚 Texts"],
               ["progress", "📈 Progress"],
               ["phone", "📱 Phone"],
@@ -109,6 +110,7 @@ export default function ParentArea({ profiles, activeId, onClose, onProfilesChan
           {tab === "reading" && profile && <ReadingTab profile={profile} save={save} />}
           {tab === "math" && profile && <MathTab profile={profile} save={save} />}
           {tab === "puzzle" && <PuzzleTab profile={profile} save={save} />}
+          {tab === "games" && profile && <GamesTab profile={profile} save={save} />}
           {tab === "texts" && <TextsTab profile={profile} profiles={profiles} />}
           {tab === "progress" && profile && <ProgressTab profile={profile} />}
           {tab === "phone" && <PhoneLink />}
@@ -263,12 +265,12 @@ function ReadingTab({ profile, save }: { profile: Profile; save: (s: Settings) =
         <Field label="Capital letters" help="Strict: must use Shift. Lenient: accepted in orange with a tip. Ignore: either is fine.">
           <Select value={s.caseMode} options={[["strict", "Strict"], ["lenient", "Lenient"], ["ignore", "Ignore"]]} onChange={(v) => set({ caseMode: v })} />
         </Field>
-        <Field label="Punctuation" help="Type: she types . , ? ! too. Auto: punctuation fills in and its name pops up.">
-          <Select value={s.punctuationMode} options={[["type", "She types it"], ["auto", "Fill in automatically"]]} onChange={(v) => set({ punctuationMode: v })} />
+        <Field label="Punctuation" help="Type: the child types . , ? ! too. Auto: punctuation fills in and its name pops up.">
+          <Select value={s.punctuationMode} options={[["type", "Child types it"], ["auto", "Fill in automatically"]]} onChange={(v) => set({ punctuationMode: v })} />
         </Field>
         <Field label="Spaces fill in automatically"><Toggle value={s.autoSpace} onChange={(v) => set({ autoSpace: v })} /></Field>
         <Field label="Hint after this many wrong tries"><Range value={s.hintAfter} min={1} max={6} onChange={(v) => set({ hintAfter: v })} /></Field>
-        <Field label="Dictation mode" help="Harder: words are hidden. She hears each word and spells it.">
+        <Field label="Dictation mode" help="Harder: words are hidden. The child hears each word and spells it.">
           <Toggle value={s.dictation} onChange={(v) => set({ dictation: v })} />
         </Field>
       </section>
@@ -281,7 +283,7 @@ function ReadingTab({ profile, save }: { profile: Profile; save: (s: Settings) =
           </select>
         </Field>
         <Field label="Speed"><Range value={s.rate} min={90} max={240} step={5} onChange={(v) => set({ rate: v })} fmt={(v) => `${v} wpm`} /></Field>
-        <button onClick={() => speak(`Hi ${profile.name}! The cat sat on the mat.`, { voice: s.voice, rate: s.rate })}>🔊 Test voice</button>
+        <button onClick={() => speak("Hi there! The cat sat on the mat.", { voice: s.voice, rate: s.rate })}>🔊 Test voice</button>
         <Field label="Say each letter as it's typed">
           <Select value={s.speakLetters} options={[["off", "Off"], ["name", "Say the letter (bee)"]]} onChange={(v) => set({ speakLetters: v })} />
         </Field>
@@ -291,12 +293,12 @@ function ReadingTab({ profile, save }: { profile: Profile; save: (s: Settings) =
         <h3>AI stories</h3>
         <Field label="Sentences per story"><Range value={ai.sentences} min={1} max={10} onChange={(v) => setAi({ sentences: v })} /></Field>
         <Field label="Longest word (letters)"><Range value={ai.maxWordLength} min={3} max={15} onChange={(v) => setAi({ maxWordLength: v })} /></Field>
-        <Field label="Topics she likes" help="Comma separated; one is picked at random">
+        <Field label="Favorite topics" help="Comma separated; one is picked at random">
           <input value={ai.topics} onChange={(e) => setAi({ topics: e.target.value })} />
         </Field>
         <Field label="Sight words to use"><input value={ai.sightWords} onChange={(e) => setAi({ sightWords: e.target.value })} /></Field>
         <Field label="Extra words to practice"><input value={ai.trickyWords} onChange={(e) => setAi({ trickyWords: e.target.value })} /></Field>
-        <Field label={`Put ${profile.name} in the stories`}><Toggle value={ai.includeName} onChange={(v) => setAi({ includeName: v })} /></Field>
+        <Field label="Put the child's name in the stories" help="When this is on, the name is sent to the AI service that writes the story."><Toggle value={ai.includeName} onChange={(v) => setAi({ includeName: v })} /></Field>
         <ModelInfo />
       </section>
       {bar}
@@ -380,7 +382,7 @@ function PuzzleTab({ profile, save }: { profile: Profile | null; save: (s: Setti
     <div>
       {profile && <PuzzleSettings profile={profile} save={save} />}
       <h3>Your pictures</h3>
-      <p className="field-help">Upload family photos or pictures she loves. Each new activity picks a random enabled picture (yours and the built-in ones).</p>
+      <p className="field-help">Upload family photos or favorite pictures. Each new activity picks a random enabled picture (yours and the built-in ones).</p>
       <input type="file" accept="image/*" multiple onChange={async (e) => { if (e.target.files?.length) { await api.uploadImages(e.target.files); load(); e.target.value = ""; } }} />
       <div className="gallery">
         {images.map((im) => (
@@ -409,7 +411,7 @@ function PuzzleSettings({ profile, save }: { profile: Profile; save: (s: Setting
   const setP = (patch: Partial<Settings["puzzle"]>) => set({ puzzle: { ...p, ...patch } });
   return (
     <section>
-      <h3>Puzzle for {profile.name}</h3>
+      <h3>Puzzle settings</h3>
       <Field label="Piece shape"><Select value={p.shape} options={[["jigsaw", "Jigsaw pieces"], ["square", "Simple squares"]]} onChange={(v) => setP({ shape: v })} /></Field>
       <Field label="Picture hint on the board" help="A faint copy of the picture to help find where pieces go">
         <Range value={p.ghostOpacity} min={0} max={0.6} step={0.01} onChange={(v) => setP({ ghostOpacity: v })} fmt={(v) => (v ? `${Math.round(v * 100)}%` : "off")} />
@@ -417,6 +419,30 @@ function PuzzleSettings({ profile, save }: { profile: Profile; save: (s: Setting
       <Field label="Snap distance" help="How close a piece must be to snap into place">
         <Range value={p.snapTolerance} min={0.15} max={0.8} step={0.05} onChange={(v) => setP({ snapTolerance: v })} fmt={(v) => (v > 0.5 ? "very easy" : v > 0.35 ? "easy" : v > 0.22 ? "medium" : "precise")} />
       </Field>
+      {bar}
+    </section>
+  );
+}
+
+function GamesTab({ profile, save }: { profile: Profile; save: (s: Settings) => Promise<void> }) {
+  const { s, set, bar } = useDraft(profile, save);
+  const g = s.games;
+  const setG = (patch: Partial<Settings["games"]>) => set({ games: { ...g, ...patch } });
+  return (
+    <section className="narrow">
+      <h3>Games</h3>
+      <Field label="👗 Dress Up" help="Show the Dress Up game to this child. When it is off, the button is hidden and the game cannot be opened. Saved looks are kept.">
+        <Toggle value={g.dressUp} onChange={(v) => setG({ dressUp: v })} />
+      </Field>
+      {g.dressUp && (
+        <Field label="🔒 Unlock after learning" help="Keep Dress Up locked each day until this child finishes one reading and one math session. When this is off, Dress Up is always open.">
+          <Toggle value={g.unlockAfterLearning} onChange={(v) => setG({ unlockAfterLearning: v })} />
+        </Field>
+      )}
+      <Field label="Daily time limit" help="Dress Up minutes per day. When time is up, it suggests reading or math instead.">
+        <Range value={g.dailyMinutes} min={0} max={60} step={5} onChange={(v) => setG({ dailyMinutes: v })} fmt={(v) => (v ? `${v} min` : "no limit")} />
+      </Field>
+      <p className="field-help">Dress Up time shows in 📈 Progress but does not count toward stars, minutes learned or the day streak.</p>
       {bar}
     </section>
   );
@@ -499,6 +525,7 @@ function ProgressTab({ profile }: { profile: Profile }) {
         <div className="tile"><b>⭐ {st.totals.stars}</b><span>stars</span></div>
         <div className="tile"><b>🧩 {st.totals.puzzles}</b><span>puzzles</span></div>
         <div className="tile"><b>🔥 {st.streak}</b><span>day streak</span></div>
+        {st.totals.dressupMinutes > 0 && <div className="tile"><b>👗 {st.totals.dressupMinutes}</b><span>Dress Up minutes</span></div>}
       </div>
       <div className="grid2">
         <section>
@@ -510,7 +537,7 @@ function ProgressTab({ profile }: { profile: Profile }) {
                 <span className="muted">{d.day.slice(5)}</span>
                 <div className="bar-bg"><div className="bar-fg" style={{ width: `${(d.minutes / maxMin) * 100}%` }} /></div>
                 <span>{d.minutes}m</span>
-                <span className="muted">{d.reading != null ? `📖${d.reading}%` : ""} {d.math != null ? `➕${d.math}%` : ""}</span>
+                <span className="muted">{d.reading != null ? `📖${d.reading}%` : ""} {d.math != null ? `➕${d.math}%` : ""} {d.dressup > 0 ? `👗${d.dressup}m` : ""}</span>
               </div>
             ))}
           </div>
@@ -672,7 +699,7 @@ function AiGenerator({ profiles, defaultId, onAdded }: { profiles: Profile[]; de
             <input placeholder="e.g. a puppy at the beach" value={topic} onChange={(e) => setTopic(e.target.value)} />
           </Field>
           <Field label="How many"><Range value={count} min={1} max={5} onChange={setCount} /></Field>
-          <Field label="Use tricky words" help="Build the stories from the words she missed most recently">
+          <Field label="Use tricky words" help="Build the stories from the words the child missed most recently">
             <Toggle value={tricky} onChange={setTricky} />
           </Field>
           <div className="row">

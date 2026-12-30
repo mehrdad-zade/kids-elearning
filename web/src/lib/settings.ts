@@ -48,6 +48,11 @@ export interface Settings {
     snapTolerance: number; // fraction of piece size
     shape: "jigsaw" | "square";
   };
+  games: {
+    dressUp: boolean; // show the Dress Up game to this child
+    unlockAfterLearning: boolean; // keep it locked until a reading and a math session are finished that day
+    dailyMinutes: number; // 0 = no limit
+  };
 }
 
 export function mathPreset(age: number): MathSlot[] {
@@ -104,7 +109,7 @@ export function defaultSettings(age: number): Settings {
       maxWordLength: young ? 4 : early ? 6 : age <= 8 ? 9 : 14,
       topics: "animals, family, space, the beach, dinosaurs, friends",
       sightWords: early ? "the, and, is, it, we, see, can, my, a, to, you, said, like, play" : "",
-      includeName: true,
+      includeName: false, // the name would be sent to the AI service, so a parent has to opt in
       trickyWords: "",
     },
     math: {
@@ -117,6 +122,11 @@ export function defaultSettings(age: number): Settings {
       ghostOpacity: young ? 0.35 : early ? 0.25 : age <= 8 ? 0.12 : 0,
       snapTolerance: young ? 0.6 : early ? 0.45 : 0.3,
       shape: young ? "square" : "jigsaw",
+    },
+    games: {
+      dressUp: true,
+      unlockAfterLearning: true,
+      dailyMinutes: 0,
     },
   };
 }
@@ -134,5 +144,6 @@ export function mergeSettings(age: number, saved: unknown): Settings {
     ai: { ...d.ai, ...(s.ai ?? {}) },
     math: { ...d.math, ...(s.math ?? {}), slots: s.math?.slots?.length ? s.math.slots : d.math.slots },
     puzzle: { ...d.puzzle, ...(s.puzzle ?? {}) },
+    games: { ...d.games, ...(s.games ?? {}) },
   };
 }

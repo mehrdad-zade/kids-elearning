@@ -87,6 +87,20 @@ const migrations: string[] = [
   ('Pip the Penguin', 'Pip is a little penguin who lives on the ice. Every morning, Pip slides on his tummy to the sea. "Splash!" says Pip. He swims fast and catches a fish. Then he goes home to his family for a nap.', 'pasted', 7),
   ('The Moon Garden', 'Lily planted a garden that only bloomed at night. When the moon came out, white flowers opened like tiny stars. Owls sat on the fence and watched. "This is the best garden in the world," Lily whispered, and the flowers seemed to agree.', 'pasted', 9);
   `,
+  // Dress Up game: saved looks. Play time is kept in sessions (kind = 'dressup');
+  // the parent's on/off switch lives in profiles.settings_json (settings.games).
+  `
+  CREATE TABLE outfits (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    look_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX outfits_profile ON outfits(profile_id);
+  CREATE INDEX sessions_profile_kind ON sessions(profile_id, kind, started_at);
+  `,
 ];
 
 const version = db.pragma("user_version", { simple: true }) as number;

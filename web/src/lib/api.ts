@@ -1,4 +1,5 @@
 import type { Settings } from "./settings";
+import type { Look } from "./wardrobe";
 
 export interface Profile {
   id: number;
@@ -20,6 +21,21 @@ export interface ImageRow {
   filename: string;
   name: string;
   enabled: number;
+}
+export interface Outfit {
+  id: number;
+  profileId: number;
+  name: string;
+  look: Look | null;
+  createdAt: string;
+  updatedAt: string;
+}
+/** Dress Up opens once today's reading and math are finished, unless the parent turned that rule off. */
+export interface DressUpStatus {
+  unlocked: boolean;
+  readingDone: boolean;
+  mathDone: boolean;
+  msToday: number;
 }
 export interface Rewards {
   stars: number;
@@ -75,10 +91,16 @@ export const api = {
   setImageEnabled: (id: number, enabled: boolean) => req("PATCH", `/api/images/${id}`, { enabled }),
   deleteImage: (id: number) => req("DELETE", `/api/images/${id}`),
 
-  startSession: (s: { profileId: number; kind: "reading" | "math"; textId?: number | null; imageKey: string }) =>
+  startSession: (s: { profileId: number; kind: "reading" | "math" | "dressup"; textId?: number | null; imageKey?: string | null }) =>
     req<{ id: number }>("POST", "/api/sessions", s),
   logEvents: (sessionId: number, events: GameEvent[]) => req("POST", `/api/sessions/${sessionId}/events`, events),
   finishSession: (sessionId: number, s: SessionSummary) => req("POST", `/api/sessions/${sessionId}/finish`, s),
+
+  dressUp: (profileId: number) => req<DressUpStatus>("GET", `/api/profiles/${profileId}/dressup`),
+  outfits: (profileId: number) => req<Outfit[]>("GET", `/api/profiles/${profileId}/outfits`),
+  saveOutfit: (profileId: number, o: { name?: string; look: Look }) => req<Outfit>("POST", `/api/profiles/${profileId}/outfits`, o),
+  updateOutfit: (id: number, o: { name?: string; look: Look }) => req<Outfit>("PUT", `/api/outfits/${id}`, o),
+  deleteOutfit: (id: number) => req("DELETE", `/api/outfits/${id}`),
 
   rewards: (profileId: number) => req<Rewards>("GET", `/api/profiles/${profileId}/rewards`),
   stats: (profileId: number) => req<any>("GET", `/api/profiles/${profileId}/stats`),

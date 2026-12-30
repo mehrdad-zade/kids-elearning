@@ -3,6 +3,8 @@ import { buildModel, judge, isRequired, normalizeText, wordAtProgress, sayChar }
 import { generateSet, generateQuestion, evaluate, seededRng, questionText } from "./mathGen";
 import { makePieces, rowCounts } from "./jigsaw";
 import { mathPreset, defaultSettings, mergeSettings } from "./settings";
+import { ITEMS, LAYERS, SLOTS, defaultLook, itemById, wear, sanitizeLook, randomLook, renderDoll, renderItemThumb, characterLook } from "./wardrobe";
+import { CHARACTERS, characterById } from "./characters";
 
 describe("textModel", () => {
   it("normalizes smart punctuation and emoji", () => {
@@ -114,5 +116,96 @@ describe("settings", () => {
     expect(s.ai.sentences).toBe(2);
     expect(s.ai.topics).toBe(defaultSettings(6).ai.topics);
     expect(s.math.slots.reduce((a, x) => a + x.count, 0)).toBe(10);
+  });
+});
+
+describe("games settings", () => {
+  it("old profiles without games settings get Dress Up on with no limit", () => {
+    const s = mergeSettings(6, { fontSize: 40 });
+    expect(s.games).toEqual({ dressUp: true, unlockAfterLearning: true, dailyMinutes: 0 });
+    expect(s.fontSize).toBe(40);
+  });
+  it("keeps a parent's choice to hide Dress Up", () => {
+    expect(mergeSettings(6, { games: { dressUp: false } }).games).toEqual({ dressUp: false, unlockAfterLearning: true, dailyMinutes: 0 });
+  });
+});
+
+describe("wardrobe", () => {
+  it("has unique ids and only known slots and layers", () => {
+    expect(new Set(ITEMS.map((i) => i.id)).size).toBe(ITEMS.length);
+    for (const i of ITEMS) {
+      expect(SLOTS).toContain(i.slot);
+      for (const l of Object.keys(i.layers)) expect(LAYERS).toContain(l);
+    }
+  });
+  it("a dress replaces top and skirt, and the other way round", () => {
+    let l = defaultLook();
+    l = wear(l, itemById("top-tee")!);
+    expect(l.items.dress).toBeUndefined();
+    l = wear(l, itemById("bottom-tutu")!);
+    expect(l.items.top?.id).toBe("top-tee");
+    l = wear(l, itemById("dress-tutu")!);
+    expect(l.items.top).toBeUndefined();
+    expect(l.items.bottom).toBeUndefined();
+  });
+  it("tapping a worn item takes it off, recoloring keeps it on", () => {
+    const tiara = itemById("crown-tiara")!;
+    let l = wear(defaultLook(), tiara);
+    l = wear(l, tiara, "#123456");
+    expect(l.items.crown).toEqual({ id: "crown-tiara", color: "#123456" });
+    expect(wear(l, tiara).items.crown).toBeUndefined();
+  });
+  it("draws layers back to front", () => {
+    const svg = renderDoll(defaultLook()); // long hair, ball gown, tiara, pearls, ballroom
+    const at = (l: string) => svg.indexOf(`data-l="${l}"`);
+    const order = ["bg", "hairBack", "body", "shoes", "dress", "arms", "sleeves", "necklace", "hairFront", "crown"].map(at);
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+  it("old saved looks without lipstick still load", () => {
+    const l = sanitizeLook({ skin: "#ffe0c7", eyes: "#000000", items: { hair: { id: "hair-bob", color: "#3a2a22" } } });
+    expect(l!.lips).toMatch(/^#[0-9a-f]{6}$/);
+  });
+  it("looks saved before characters existed keep the classic doll", () => {
+    expect(sanitizeLook({ skin: "#ffe0c7", eyes: "#000000", items: {} })!.character).toBe("classic");
+    expect(sanitizeLook({ character: "nope", skin: "#ffe0c7", eyes: "#000000", items: {} })!.character).toBe("classic");
+  });
+  it("every character's signature outfit exists and survives saving", () => {
+    for (const ch of CHARACTERS) {
+      for (const [slot, [id]] of Object.entries(ch.wears)) expect(itemById(id)?.slot, id).toBe(slot);
+      const l = characterLook(ch);
+      expect(sanitizeLook(l)).toEqual(l);
+    }
+  });
+  it("clothes move with the body and hair with the head", () => {
+    const svg = renderDoll(characterLook(characterById("holly")));
+    const fit = (l: string) => svg.match(new RegExp(`data-l="${l}" transform="([^"]+)"`))?.[1];
+    expect(fit("body")).toBeTruthy();
+    for (const l of ["shoes", "bottom", "top", "arms", "sleeves"]) expect(fit(l)).toBe(fit("body"));
+    expect(fit("head")).not.toBe(fit("body"));
+    for (const l of ["hairBack", "hairFront", "crown"]) expect(fit(l)).toBe(fit("head"));
+  });
+  it("cleans looks from storage", () => {
+    expect(sanitizeLook(null)).toBeNull();
+    expect(sanitizeLook({ skin: "red", eyes: "#000000", items: {} })).toBeNull();
+    const l = sanitizeLook({ skin: "#ffe0c7", eyes: "#000000", items: { hair: { id: "hair-bob", color: "#3a2a22" }, crown: { id: "dress-tutu", color: "#ffffff" }, top: { id: "nope", color: "#ffffff" }, shoes: { id: "shoes-boots", color: "<script>" } } });
+    expect(l!.items).toEqual({ hair: { id: "hair-bob", color: "#3a2a22" } });
+  });
+  it("random looks are valid and every item renders", () => {
+    const rng = seededRng(3);
+    for (let i = 0; i < 50; i++) {
+      const l = randomLook(rng, defaultLook());
+      expect(sanitizeLook(l)).toEqual(l);
+      expect(!(l.items.dress && (l.items.top || l.items.bottom))).toBe(true);
+    }
+    for (const ch of CHARACTERS) for (const it of ITEMS) {
+      const svg = renderItemThumb(it, characterLook(ch));
+      expect(svg, it.id).not.toMatch(/NaN|undefined/);
+      // a repeated attribute makes the whole picture fail to load
+      for (const tag of svg.match(/<[a-zA-Z][^>]*>/g) ?? []) {
+        const names = [...tag.matchAll(/\s([a-zA-Z:-]+)="/g)].map((m) => m[1]);
+        expect(new Set(names).size, `${it.id}: ${tag}`).toBe(names.length);
+      }
+    }
   });
 });

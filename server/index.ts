@@ -8,6 +8,8 @@ import { db, IMAGES_DIR } from "./db.ts";
 import { synthesize, listVoices } from "./tts.ts";
 import { generateStory, AiUnavailable } from "./ai.ts";
 import { mergeSettings, defaultSettings } from "../web/src/lib/settings.ts";
+import { sanitizeLook } from "../web/src/lib/wardrobe.ts";
+import { z } from "zod";
 import { selectedModel, modelChoices } from "./config.ts";
 import { lanUrls, bonjourUrl } from "./network.ts";
 import QRCode from "qrcode";
@@ -177,6 +179,9 @@ app.delete("/api/images/:id", (req, res) => {
 // ---------- sessions & events ----------
 app.post("/api/sessions", (req, res) => {
   const { profileId, kind, textId = null, imageKey = null } = req.body ?? {};
+  if (!["reading", "math", "dressup"].includes(kind)) return res.status(400).json({ error: "Unknown activity" });
+  const refusal = kind === "dressup" && dressUpRefusal(Number(profileId));
+  if (refusal) return res.status(403).json({ error: refusal });
   const info = db.prepare("INSERT INTO sessions (profile_id, kind, text_id, image_key) VALUES (?, ?, ?, ?)").run(profileId, kind, textId, imageKey);
   res.json({ id: Number(info.lastInsertRowid) });
 });
@@ -204,10 +209,85 @@ app.post("/api/sessions/:id/finish", (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Dress Up game ----------
+// A parent can hide the game per child (settings.games.dressUp). By default it also stays locked until the child has
+// finished a reading and a math session that day (settings.games.unlockAfterLearning). The server enforces both.
+function dressUpStatus(profileId: number) {
+  const games = getProfile(profileId)?.settings.games;
+  if (!games?.dressUp) return null;
+  const r = db
+    .prepare(
+      `SELECT COALESCE(SUM(kind = 'reading' AND finished_at IS NOT NULL AND date(finished_at,'localtime') = date('now','localtime')),0) reading,
+              COALESCE(SUM(kind = 'math' AND finished_at IS NOT NULL AND date(finished_at,'localtime') = date('now','localtime')),0) math,
+              COALESCE(SUM(CASE WHEN kind = 'dressup' AND date(started_at,'localtime') = date('now','localtime') THEN duration_ms END),0) ms
+       FROM sessions WHERE profile_id = ? AND started_at > datetime('now','-7 days')`,
+    )
+    .get(profileId) as Row;
+  const readingDone = r.reading > 0;
+  const mathDone = r.math > 0;
+  return { unlocked: !games.unlockAfterLearning || (readingDone && mathDone), readingDone, mathDone, msToday: r.ms as number };
+}
+/** Why this child cannot play right now, or null. */
+function dressUpRefusal(profileId: number) {
+  const st = dressUpStatus(profileId);
+  if (!st) return "Dress Up is turned off";
+  return st.unlocked ? null : "Finish a reading and a math session first";
+}
+const OutfitBody = z.object({ name: z.string().trim().max(40).optional(), look: z.unknown() });
+function outfitOut(r: Row) {
+  return { id: r.id, profileId: r.profile_id, name: r.name, look: sanitizeLook(JSON.parse(r.look_json)), createdAt: r.created_at, updatedAt: r.updated_at };
+}
+function parseOutfit(body: unknown) {
+  const p = OutfitBody.safeParse(body ?? {});
+  const look = p.success ? sanitizeLook(p.data.look) : null;
+  return p.success && look ? { name: p.data.name, look } : null;
+}
+app.get("/api/profiles/:id/dressup", (req, res) => {
+  const id = Number(req.params.id);
+  const st = dressUpStatus(id);
+  if (!st) return res.status(403).json({ error: "Dress Up is turned off" });
+  res.json(st);
+});
+app.get("/api/profiles/:id/outfits", (req, res) => {
+  const id = Number(req.params.id);
+  const refusal = dressUpRefusal(id);
+  if (refusal) return res.status(403).json({ error: refusal });
+  res.json((db.prepare("SELECT * FROM outfits WHERE profile_id = ? ORDER BY id DESC").all(id) as Row[]).map(outfitOut));
+});
+app.post("/api/profiles/:id/outfits", (req, res) => {
+  const id = Number(req.params.id);
+  const refusal = dressUpRefusal(id);
+  if (refusal) return res.status(403).json({ error: refusal });
+  const o = parseOutfit(req.body);
+  if (!o) return res.status(400).json({ error: "That look could not be saved" });
+  const n = (db.prepare("SELECT COUNT(*) n FROM outfits WHERE profile_id = ?").get(id) as Row).n;
+  if (n >= 200) return res.status(400).json({ error: "Too many saved looks. Delete some first." });
+  const info = db.prepare("INSERT INTO outfits (profile_id, name, look_json) VALUES (?, ?, ?)").run(id, o.name || `Look ${n + 1}`, JSON.stringify(o.look));
+  res.json(outfitOut(db.prepare("SELECT * FROM outfits WHERE id = ?").get(info.lastInsertRowid) as Row));
+});
+app.put("/api/outfits/:id", (req, res) => {
+  const cur = db.prepare("SELECT * FROM outfits WHERE id = ?").get(Number(req.params.id)) as Row | undefined;
+  if (!cur) return res.status(404).json({ error: "Not found" });
+  const refusal = dressUpRefusal(cur.profile_id);
+  if (refusal) return res.status(403).json({ error: refusal });
+  const o = parseOutfit(req.body);
+  if (!o) return res.status(400).json({ error: "That look could not be saved" });
+  db.prepare("UPDATE outfits SET name = ?, look_json = ?, updated_at = datetime('now') WHERE id = ?").run(o.name || cur.name, JSON.stringify(o.look), cur.id);
+  res.json(outfitOut(db.prepare("SELECT * FROM outfits WHERE id = ?").get(cur.id) as Row));
+});
+app.delete("/api/outfits/:id", (req, res) => {
+  const cur = db.prepare("SELECT profile_id FROM outfits WHERE id = ?").get(Number(req.params.id)) as Row | undefined;
+  if (!cur) return res.json({ ok: true });
+  const refusal = dressUpRefusal(cur.profile_id);
+  if (refusal) return res.status(403).json({ error: refusal });
+  db.prepare("DELETE FROM outfits WHERE id = ?").run(Number(req.params.id));
+  res.json({ ok: true });
+});
+
 // ---------- rewards & stats ----------
 function streak(profileId: number) {
   const days = (
-    db.prepare("SELECT DISTINCT date(finished_at, 'localtime') d FROM sessions WHERE profile_id = ? AND finished_at IS NOT NULL ORDER BY d DESC").all(profileId) as Row[]
+    db.prepare("SELECT DISTINCT date(finished_at, 'localtime') d FROM sessions WHERE profile_id = ? AND kind != 'dressup' AND finished_at IS NOT NULL ORDER BY d DESC").all(profileId) as Row[]
   ).map((r) => r.d as string);
   let n = 0;
   const day = new Date();
@@ -231,7 +311,9 @@ app.get("/api/profiles/:id/stats", (req, res) => {
   const q = (sql: string, ...args: unknown[]) => db.prepare(sql).all(id, ...args) as Row[];
   res.json({
     perDay: q(
-      `SELECT date(started_at,'localtime') day, COUNT(*) sessions, ROUND(COALESCE(SUM(duration_ms),0)/60000.0,1) minutes,
+      `SELECT date(started_at,'localtime') day, SUM(kind != 'dressup') sessions,
+              ROUND(COALESCE(SUM(CASE WHEN kind != 'dressup' THEN duration_ms END),0)/60000.0,1) minutes,
+              ROUND(COALESCE(SUM(CASE WHEN kind = 'dressup' THEN duration_ms END),0)/60000.0,1) dressup,
               ROUND(AVG(CASE WHEN kind='reading' THEN accuracy END)*100) reading, ROUND(AVG(CASE WHEN kind='math' THEN accuracy END)*100) math
        FROM sessions WHERE profile_id = ? AND finished_at IS NOT NULL AND started_at > datetime('now','-30 days') GROUP BY day ORDER BY day`,
     ),
@@ -253,7 +335,8 @@ app.get("/api/profiles/:id/stats", (req, res) => {
     ),
     totals: db
       .prepare(
-        `SELECT COUNT(*) sessions, ROUND(COALESCE(SUM(duration_ms),0)/60000.0) minutes, COALESCE(SUM(stars),0) stars,
+        `SELECT SUM(kind != 'dressup') sessions, ROUND(COALESCE(SUM(CASE WHEN kind != 'dressup' THEN duration_ms END),0)/60000.0) minutes,
+                ROUND(COALESCE(SUM(CASE WHEN kind = 'dressup' THEN duration_ms END),0)/60000.0) dressupMinutes, COALESCE(SUM(stars),0) stars,
                 COALESCE(SUM(completed_puzzle),0) puzzles FROM sessions WHERE profile_id=? AND finished_at IS NOT NULL`,
       )
       .get(id),
