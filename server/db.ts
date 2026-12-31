@@ -101,6 +101,14 @@ const migrations: string[] = [
   CREATE INDEX outfits_profile ON outfits(profile_id);
   CREATE INDEX sessions_profile_kind ON sessions(profile_id, kind, started_at);
   `,
+  // Chess: lesson, practice and game progress as one JSON document per child (see web/src/lib/chess/progress.ts).
+  `
+  CREATE TABLE chess_progress (
+    profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    state_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  `,
 ];
 
 const version = db.pragma("user_version", { simple: true }) as number;

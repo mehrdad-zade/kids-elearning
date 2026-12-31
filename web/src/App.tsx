@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, SessionLogger, type DressUpStatus, type GameEvent, type Profile, type Rewards, type TextRow } from "./lib/api";
 import { buildModel } from "./lib/textModel";
 import { generateSet, type Question } from "./lib/mathGen";
@@ -10,6 +10,8 @@ import MathPanel from "./components/MathPanel";
 import PuzzleBoard from "./components/PuzzleBoard";
 import ParentArea, { PhoneLink } from "./components/ParentArea";
 import DressUpGame from "./components/DressUpGame";
+import ChessGame from "./components/chess/ChessGame";
+import Confetti from "./components/Confetti";
 
 function useNarrow() {
   const q = "(max-width: 900px)";
@@ -24,7 +26,7 @@ function useNarrow() {
 }
 const isTouch = () => window.matchMedia("(pointer: coarse)").matches;
 
-type Mode = "reading" | "math" | "dressup";
+type Mode = "reading" | "math" | "dressup" | "chess";
 const STICKERS = ["🌟", "🦄", "🚀", "🌈", "🐬", "🦖", "🍦", "🏆", "🎈", "🐞", "🌻", "👑", "🐳", "🎨", "🍓", "🦋"];
 
 interface Activity {
@@ -80,6 +82,8 @@ export default function App() {
   const summary = useRef({ accuracy: null as number | null, durationMs: 0, stars: 0 });
 
   const profile = profiles?.find((p) => p.id === activeId) ?? null;
+  const chessOn = !!profile?.settings.chess.enabled;
+  const [chessRev, setChessRev] = useState(0); // reload chess after a parent may have changed its progress
   const dressUpOn = !!profile?.settings.games.dressUp;
   const unlockRule = !!profile?.settings.games.unlockAfterLearning;
   // Kept with its profile id, so one child's unlock never shows for another.
@@ -88,10 +92,11 @@ export default function App() {
   const [justUnlocked, setJustUnlocked] = useState(false);
   const dressStatus = dress && dress.profileId === profile?.id ? dress.status : null;
   const dressUpOpen = dressUpOn && !!dressStatus?.unlocked;
-  // Fall back to reading if Dress Up was the last mode used but it is hidden or locked now.
+  // Fall back to reading if the last game used is hidden or locked now.
   useEffect(() => {
     if (profile && mode === "dressup" && (!dressUpOn || (dressStatus && !dressStatus.unlocked))) setMode("reading");
-  }, [profile?.id, dressUpOn, dressStatus, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (profile && mode === "chess" && !chessOn) setMode("reading");
+  }, [profile?.id, dressUpOn, dressStatus, chessOn, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadProfiles = useCallback(async () => {
     const ps = await api.profiles();
@@ -188,7 +193,7 @@ export default function App() {
     if (!profile) return;
     loadRewards();
     loadTexts().then((t) => {
-      if (mode === "dressup") {
+      if (mode === "dressup" || mode === "chess") {
         stopSpeaking();
         logger.current?.close();
         logger.current = null;
@@ -286,6 +291,7 @@ export default function App() {
         <nav className="modes">
           <button className={mode === "reading" ? "active" : ""} onClick={() => setMode("reading")}>📖 Read &amp; Type</button>
           <button className={mode === "math" ? "active" : ""} onClick={() => setMode("math")}>➕ Math</button>
+          {chessOn && <button className={mode === "chess" ? "active" : ""} onClick={() => setMode("chess")}>♟️ Chess</button>}
           {dressUpOn && (
             <button
               className={mode === "dressup" ? "active" : ""}
@@ -314,7 +320,11 @@ export default function App() {
         </div>
       )}
 
-      {mode === "dressup" && dressUpOn ? (
+      {mode === "chess" && chessOn ? (
+        <main className="chess-main">
+          <ChessGame key={`${profile.id}:${chessRev}`} profile={profile} paused={parentOpen} onLeave={setMode} onStars={loadRewards} />
+        </main>
+      ) : mode === "dressup" && dressUpOn ? (
         <main className="dressup-main">
           {dressUpOpen && <DressUpGame key={profile.id} profile={profile} onLeave={setMode} />}
         </main>
@@ -395,7 +405,7 @@ export default function App() {
       </main>
       )}
 
-      {narrow && activity && mode !== "dressup" && (
+      {narrow && activity && (mode === "reading" || mode === "math") && (
         <nav className="mobile-switch">
           <button className={mobileView === "activity" ? "active" : ""} onClick={() => setMobileView("activity")}>
             {mode === "math" ? "➕ Math" : "📖 Story"}
@@ -423,7 +433,7 @@ export default function App() {
         <ParentArea
           profiles={profiles}
           activeId={profile.id}
-          onClose={() => { setParentOpen(false); loadTexts(); }}
+          onClose={() => { setParentOpen(false); setChessRev((n) => n + 1); loadTexts(); }}
           onProfilesChanged={loadProfiles}
         />
       )}
@@ -497,27 +507,6 @@ function Gallery({ rewards, name, onClose }: { rewards: Rewards; name: string; o
         </div>
         <button onClick={onClose}>Close</button>
       </div>
-    </div>
-  );
-}
-
-function Confetti() {
-  const bits = useMemo(
-    () =>
-      Array.from({ length: 80 }, (_, i) => ({
-        left: Math.random() * 100,
-        delay: Math.random() * 1.5,
-        dur: 2.5 + Math.random() * 2,
-        color: ["#ff5252", "#ffd740", "#40c4ff", "#69f0ae", "#e040fb", "#ff6e40"][i % 6],
-        rot: Math.random() * 360,
-      })),
-    [],
-  );
-  return (
-    <div className="confetti" aria-hidden>
-      {bits.map((b, i) => (
-        <span key={i} style={{ left: `${b.left}%`, animationDelay: `${b.delay}s`, animationDuration: `${b.dur}s`, background: b.color, transform: `rotate(${b.rot}deg)` }} />
-      ))}
     </div>
   );
 }

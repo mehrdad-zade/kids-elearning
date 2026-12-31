@@ -2,7 +2,9 @@
 
 let ctx: AudioContext | null = null;
 let muted = false;
-export const setMuted = (m: boolean) => (muted = m);
+export const setMuted = (m: boolean): void => {
+  muted = m;
+};
 
 function ac() {
   if (!ctx) ctx = new AudioContext();

@@ -3,9 +3,13 @@ import { api, type AppInfo, type ImageRow, type Profile, type TextRow } from "..
 import { mathPreset, type MathSlot, type Settings, type Op } from "../lib/settings";
 import { generateSet, questionText, slotLabel } from "../lib/mathGen";
 import { speak } from "../lib/speech";
+import { LESSONS, UNITS, lessonNumber } from "../lib/chess/lessons";
+import { SKILLS, type Skill } from "../lib/chess/steps";
+import { mastery, nextLesson, type ChessAction, type ChessProgress } from "../lib/chess/progress";
+import { OPPONENTS } from "./chess/shared";
 import { BUILTIN_IMAGES, builtinSvgUrl } from "../lib/builtinImages";
 
-type Tab = "kids" | "reading" | "math" | "puzzle" | "games" | "texts" | "progress" | "phone" | "pin";
+type Tab = "kids" | "reading" | "math" | "puzzle" | "games" | "chess" | "texts" | "progress" | "phone" | "pin";
 const AVATARS = ["🦄", "🐱", "🐶", "🦊", "🐼", "🐸", "🦁", "🐰", "🐧", "🦖", "🐙", "🦋"];
 
 interface Props {
@@ -95,6 +99,7 @@ export default function ParentArea({ profiles, activeId, onClose, onProfilesChan
               ["math", "➕ Math"],
               ["puzzle", "🧩 Puzzle & pictures"],
               ["games", "🎮 Games"],
+              ["chess", "♟️ Chess"],
               ["texts", "📚 Texts"],
               ["progress", "📈 Progress"],
               ["phone", "📱 Phone"],
@@ -111,6 +116,7 @@ export default function ParentArea({ profiles, activeId, onClose, onProfilesChan
           {tab === "math" && profile && <MathTab profile={profile} save={save} />}
           {tab === "puzzle" && <PuzzleTab profile={profile} save={save} />}
           {tab === "games" && profile && <GamesTab profile={profile} save={save} />}
+          {tab === "chess" && profile && <ChessTab key={profile.id} profile={profile} save={save} />}
           {tab === "texts" && <TextsTab profile={profile} profiles={profiles} />}
           {tab === "progress" && profile && <ProgressTab profile={profile} />}
           {tab === "phone" && <PhoneLink />}
@@ -448,6 +454,149 @@ function GamesTab({ profile, save }: { profile: Profile; save: (s: Settings) => 
   );
 }
 
+function ChessTab({ profile, save }: { profile: Profile; save: (s: Settings) => Promise<void> }) {
+  const { s, set, bar } = useDraft(profile, save);
+  const c = s.chess;
+  const setC = (patch: Partial<Settings["chess"]>) => set({ chess: { ...c, ...patch } });
+  return (
+    <div className="grid2">
+      <section>
+        <h3>Chess</h3>
+        <Field label="♟️ Show Chess" help="When it is off, the button is hidden and chess cannot be opened. Progress is kept.">
+          <Toggle value={c.enabled} onChange={(v) => setC({ enabled: v })} />
+        </Field>
+        <Field label="🔒 Unlock after learning" help="Keep chess locked each day until this child finishes one reading and one math session.">
+          <Toggle value={c.unlockAfterLearning} onChange={(v) => setC({ unlockAfterLearning: v })} />
+        </Field>
+        <Field label="Daily time limit" help="Chess minutes per day. The child's place is saved when time is up.">
+          <Range value={c.dailyMinutes} min={0} max={90} step={5} onChange={(v) => setC({ dailyMinutes: v })} fmt={(v) => (v ? `${v} min` : "no limit")} />
+        </Field>
+        <Field label="Read everything aloud" help="Uses the voice and speed from the Reading tab. The child can also mute with 🔊 on the chess screen.">
+          <Toggle value={c.voice} onChange={(v) => setC({ voice: v })} />
+        </Field>
+        <Field label="Sound effects"><Toggle value={c.sounds} onChange={(v) => setC({ sounds: v })} /></Field>
+
+        <h3>Lessons and practice</h3>
+        <Field label="Lesson order" help="Free: any lesson can be opened. In order: a lesson opens when the ones before it are done.">
+          <Select value={c.order} options={[["free", "Free choice"], ["guided", "In order"]]} onChange={(v) => setC({ order: v })} />
+        </Field>
+        <Field label="Questions per practice"><Range value={c.practiceQuestions} min={3} max={15} onChange={(v) => setC({ practiceQuestions: v })} /></Field>
+        <Field label="Needed to pass a practice" help="Answers that are right on the first try. Below this, Olive suggests which lesson to repeat.">
+          <Range value={c.passMark} min={30} max={100} step={5} onChange={(v) => setC({ passMark: v })} fmt={(v) => `${v}%`} />
+        </Field>
+        <Field label="Show the answer after" help="Wrong tries before the arrow appears. The child can also tap 💡 Hint."><Range value={c.hintAfter} min={1} max={6} onChange={(v) => setC({ hintAfter: v })} fmt={(v) => `${v} ${v === 1 ? "try" : "tries"}`} /></Field>
+      </section>
+      <section>
+        <h3>Board</h3>
+        <Field label="Show where a piece can go"><Toggle value={c.showMoves} onChange={(v) => setC({ showMoves: v })} /></Field>
+        <Field label="Letters and numbers"><Toggle value={c.coordinates} onChange={(v) => setC({ coordinates: v })} /></Field>
+
+        <h3>Real games</h3>
+        <Field label="Only after the checkmate lesson" help="Keeps “Play a game” locked until the child knows how to win."><Toggle value={c.gamesAfterLessons} onChange={(v) => setC({ gamesAfterLessons: v })} /></Field>
+        <Field label="Opponent" help="Automatic starts easy, goes up after two wins in a row and down after two losses.">
+          <Select
+            value={c.opponent}
+            options={[["choose", "Child chooses"], ["auto", "Automatic"], ...([1, 2, 3, 4] as const).map((l) => [String(l) as "1", `${OPPONENTS[l].icon} ${OPPONENTS[l].name}`] as ["1", string])]}
+            onChange={(v) => setC({ opponent: v })}
+          />
+        </Field>
+        <Field label="Warn about pieces in danger"><Toggle value={c.warnThreats} onChange={(v) => setC({ warnThreats: v })} /></Field>
+        <Field label="Ask before a big mistake" help="“Wait! If you do that, the bishop can take your queen.” The child can still play it."><Toggle value={c.warnBlunders} onChange={(v) => setC({ warnBlunders: v })} /></Field>
+        <Field label="Allow taking moves back"><Toggle value={c.undo} onChange={(v) => setC({ undo: v })} /></Field>
+      </section>
+      {bar}
+      <ChessReport profile={profile} />
+    </div>
+  );
+}
+
+/** Lesson, skill and game results, plus the starting point and reset. These act at once, without "Save changes". */
+function ChessReport({ profile }: { profile: Profile }) {
+  const [p, setP] = useState<ChessProgress | null>(null);
+  const [start, setStart] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [msg, setMsg] = useState("");
+  const show = (x: ChessProgress) => {
+    setP(x);
+    setStart(nextLesson(x) ?? LESSONS[0].id);
+  };
+  useEffect(() => {
+    api.chess(profile.id).then((r) => show(r.progress)).catch((e) => setMsg((e as Error).message));
+  }, [profile.id]);
+  const act = async (a: ChessAction, done: string) => {
+    try {
+      show(await api.chessAction(profile.id, a));
+      setMsg(done);
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+  if (!p) return <p>{msg || "Loading…"}</p>;
+  const next = nextLesson(p);
+  const skills = (Object.keys(SKILLS) as Skill[]).filter((k) => p.skills[k]);
+  const played = ([1, 2, 3, 4] as const).map((l) => ({ l, g: p.games.filter((x) => x.level === l) })).filter((x) => x.g.length);
+  return (
+    <>
+      <section>
+        <h3>{profile.name}'s lessons</h3>
+        <p>{LESSONS.filter((l) => p.lessons[l.id]?.done).length} of {LESSONS.length} done. {next ? <>Next: <b>{lessonNumber(next)}. {LESSONS[lessonNumber(next) - 1].title}</b></> : "All finished! 🎉"}</p>
+        <Field label="Starting lesson" help="Lessons before it are marked as known. Use this when the child already knows some chess, or to go back.">
+          <span className="row">
+            <select value={start} onChange={(e) => setStart(e.target.value)}>
+              {UNITS.map((u) => (
+                <optgroup key={u.title} label={u.title}>
+                  {u.lessons.map((l) => <option key={l.id} value={l.id}>{lessonNumber(l.id)}. {l.title}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <button onClick={() => act({ type: "startAt", lesson: start }, "Starting lesson set.")}>Set</button>
+          </span>
+        </Field>
+        <details>
+          <summary>All lessons</summary>
+          <table className="simple">
+            <tbody>
+              {LESSONS.map((l, i) => {
+                const x = p.lessons[l.id];
+                return <tr key={l.id}><td>{i + 1}</td><td>{l.icon} {l.title}<div className="muted">{l.about}</div></td><td>{x?.skipped ? "known" : x?.done ? "⭐".repeat(x.stars) || "done" : x ? "started" : "–"}</td></tr>;
+              })}
+            </tbody>
+          </table>
+        </details>
+        {confirm ? (
+          <div className="row wrap">
+            <button className="danger" onClick={() => { setConfirm(false); act({ type: "reset" }, "Chess progress was reset."); }}>Erase {profile.name}'s chess progress</button>
+            <button onClick={() => setConfirm(false)}>Keep</button>
+          </div>
+        ) : (
+          <button className="danger-outline" onClick={() => setConfirm(true)}>Reset chess progress…</button>
+        )}
+        {msg && <p role="status">{msg}</p>}
+      </section>
+      <section>
+        <h3>Practice results</h3>
+        {!skills.length && <p className="muted">Results show here after the first practice.</p>}
+        <div className="chips">
+          {skills.sort((a, b) => mastery(p.skills[a])! - mastery(p.skills[b])!).map((k) => {
+            const m = mastery(p.skills[k])!;
+            return <span key={k} className="chip">{m >= 0.8 ? "🟢" : m >= 0.5 ? "🟡" : "🔴"} {SKILLS[k]} <small>{Math.round(m * 100)}% lately</small></span>;
+          })}
+        </div>
+        <h3>Games</h3>
+        {!played.length && <p className="muted">No finished games yet.</p>}
+        {played.length > 0 && (
+          <table className="simple">
+            <thead><tr><th>Opponent</th><th>Won</th><th>Draw</th><th>Lost</th></tr></thead>
+            <tbody>
+              {played.map(({ l, g }) => <tr key={l}><td>{OPPONENTS[l].icon} {OPPONENTS[l].name}</td>{(["win", "draw", "loss"] as const).map((r) => <td key={r}>{g.filter((x) => x.result === r).length}</td>)}</tr>)}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </>
+  );
+}
+
 function TextsTab({ profile, profiles }: { profile: Profile | null; profiles: Profile[] }) {
   const [texts, setTexts] = useState<TextRow[]>([]);
   const [title, setTitle] = useState("");
@@ -526,6 +675,7 @@ function ProgressTab({ profile }: { profile: Profile }) {
         <div className="tile"><b>🧩 {st.totals.puzzles}</b><span>puzzles</span></div>
         <div className="tile"><b>🔥 {st.streak}</b><span>day streak</span></div>
         {st.totals.dressupMinutes > 0 && <div className="tile"><b>👗 {st.totals.dressupMinutes}</b><span>Dress Up minutes</span></div>}
+        {st.totals.chessMinutes > 0 && <div className="tile"><b>♟️ {st.totals.chessMinutes}</b><span>chess minutes</span></div>}
       </div>
       <div className="grid2">
         <section>
@@ -537,7 +687,7 @@ function ProgressTab({ profile }: { profile: Profile }) {
                 <span className="muted">{d.day.slice(5)}</span>
                 <div className="bar-bg"><div className="bar-fg" style={{ width: `${(d.minutes / maxMin) * 100}%` }} /></div>
                 <span>{d.minutes}m</span>
-                <span className="muted">{d.reading != null ? `📖${d.reading}%` : ""} {d.math != null ? `➕${d.math}%` : ""} {d.dressup > 0 ? `👗${d.dressup}m` : ""}</span>
+                <span className="muted">{d.reading != null ? `📖${d.reading}%` : ""} {d.math != null ? `➕${d.math}%` : ""} {d.dressup > 0 ? `👗${d.dressup}m` : ""} {d.chess > 0 ? `♟️${d.chess}m` : ""}</span>
               </div>
             ))}
           </div>

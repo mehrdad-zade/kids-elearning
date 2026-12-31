@@ -53,6 +53,24 @@ export interface Settings {
     unlockAfterLearning: boolean; // keep it locked until a reading and a math session are finished that day
     dailyMinutes: number; // 0 = no limit
   };
+  chess: {
+    enabled: boolean;
+    unlockAfterLearning: boolean; // keep it locked until a reading and a math session are finished that day
+    dailyMinutes: number; // 0 = no limit
+    voice: boolean; // read everything aloud
+    sounds: boolean; // move and win sounds
+    order: "free" | "guided"; // guided: a lesson opens when the ones before it are done
+    gamesAfterLessons: boolean; // real games open after the checkmate lesson
+    practiceQuestions: number;
+    passMark: number; // percent right on the first try to pass a practice
+    hintAfter: number; // wrong tries before the answer is shown
+    showMoves: boolean; // dots on the squares a picked-up piece can go to
+    coordinates: boolean; // letters and numbers around the board
+    warnThreats: boolean; // in games: show pieces that are in danger
+    warnBlunders: boolean; // in games: ask "are you sure?" before a move that loses a piece
+    undo: boolean;
+    opponent: "choose" | "auto" | "1" | "2" | "3" | "4";
+  };
 }
 
 export function mathPreset(age: number): MathSlot[] {
@@ -128,6 +146,24 @@ export function defaultSettings(age: number): Settings {
       unlockAfterLearning: true,
       dailyMinutes: 0,
     },
+    chess: {
+      enabled: true,
+      unlockAfterLearning: false,
+      dailyMinutes: 0,
+      voice: true,
+      sounds: true,
+      order: "free",
+      gamesAfterLessons: false,
+      practiceQuestions: young ? 5 : early ? 6 : 8,
+      passMark: young ? 50 : early ? 60 : 70,
+      hintAfter: early ? 2 : 3,
+      showMoves: true,
+      coordinates: true,
+      warnThreats: true,
+      warnBlunders: true,
+      undo: true,
+      opponent: "choose",
+    },
   };
 }
 
@@ -145,5 +181,6 @@ export function mergeSettings(age: number, saved: unknown): Settings {
     math: { ...d.math, ...(s.math ?? {}), slots: s.math?.slots?.length ? s.math.slots : d.math.slots },
     puzzle: { ...d.puzzle, ...(s.puzzle ?? {}) },
     games: { ...d.games, ...(s.games ?? {}) },
+    chess: { ...d.chess, ...(s.chess ?? {}) },
   };
 }

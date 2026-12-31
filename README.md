@@ -10,6 +10,11 @@ A local web app for practicing reading, typing and math. It is built for one or 
 - **Math mode:** a configurable set of 10 questions, such as `2 + 3 = ?` or `2 + ? + 4 = 9`, with dot and number-line helpers.
 - **Right half:** a jigsaw puzzle. Every finished word (or right answer) earns one piece to drag into place.
 - **👗 Dress Up:** a dress-up game with 12 code-drawn dolls, each with her own face, body and signature outfit. Every item fits every doll. It opens each day once the child finishes one reading and one math session. Kids pick hair, dresses, tops and skirts, shoes, crowns, extras and places, recolor each item, try 🎲 Surprise me, and save looks to a gallery. Everything is free. Parents can hide the game, turn off the unlock rule or set a daily time limit for each child (⚙ Parents → 🎮 Games).
+- **♟️ Chess:** a complete beginner course with Olive the owl, from "this is a square" to a first real game.
+  - 39 numbered lessons in 6 units. Any lesson can be opened, and the big button continues where the child left off.
+  - Children learn by moving pieces: arrows show the move, and Olive explains why. After every few lessons there is a practice. Missed questions come back, and Olive suggests which lesson to repeat.
+  - Real games against four opponents (🐌 🐰 🦊 🐉), with hints, warnings before big mistakes and take-backs. An unfinished game is saved.
+  - Everything is read aloud, with a mute button. It uses no AI and needs no API key.
 
 Everything runs on your Mac: Node + SQLite, with no containers. Speech uses macOS's built-in `say` voices.
 
@@ -59,6 +64,7 @@ Restart `./run.sh` after editing `.env`.
    - the math question mix
    - puzzle difficulty and your own photos
    - games: show or hide Dress Up, unlock it only after reading and math, and a daily time limit
+   - chess: show or hide it, learning-first lock, daily time limit, voice and sounds, lesson order, practice length and pass mark, hints, opponent, starting lesson, results and reset
    - the text library
    - progress stats
    - a parent PIN
@@ -79,7 +85,7 @@ Story prompts take into account:
 
 ## Data
 Everything lives in `data/`:
-- `app.db`: the SQLite database with profiles, texts, sessions, every keystroke result and finished puzzles
+- `app.db`: the SQLite database with profiles, texts, sessions, every keystroke result and finished puzzles, and chess progress
 - `images/`: uploaded photos
 - `tts-cache/`
 

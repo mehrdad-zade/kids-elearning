@@ -9,6 +9,9 @@ import { synthesize, listVoices } from "./tts.ts";
 import { generateStory, AiUnavailable } from "./ai.ts";
 import { mergeSettings, defaultSettings } from "../web/src/lib/settings.ts";
 import { sanitizeLook } from "../web/src/lib/wardrobe.ts";
+import { applyChess, cleanProgress, THEMES, type ChessAction } from "../web/src/lib/chess/progress.ts";
+import { LESSONS } from "../web/src/lib/chess/lessons.ts";
+import { SKILLS, type Skill } from "../web/src/lib/chess/steps.ts";
 import { z } from "zod";
 import { selectedModel, modelChoices } from "./config.ts";
 import { lanUrls, bonjourUrl } from "./network.ts";
@@ -179,8 +182,8 @@ app.delete("/api/images/:id", (req, res) => {
 // ---------- sessions & events ----------
 app.post("/api/sessions", (req, res) => {
   const { profileId, kind, textId = null, imageKey = null } = req.body ?? {};
-  if (!["reading", "math", "dressup"].includes(kind)) return res.status(400).json({ error: "Unknown activity" });
-  const refusal = kind === "dressup" && dressUpRefusal(Number(profileId));
+  if (!["reading", "math", "dressup", "chess"].includes(kind)) return res.status(400).json({ error: "Unknown activity" });
+  const refusal = kind === "dressup" ? dressUpRefusal(Number(profileId)) : kind === "chess" ? chessRefusal(Number(profileId)) : null;
   if (refusal) return res.status(403).json({ error: refusal });
   const info = db.prepare("INSERT INTO sessions (profile_id, kind, text_id, image_key) VALUES (?, ?, ?, ?)").run(profileId, kind, textId, imageKey);
   res.json({ id: Number(info.lastInsertRowid) });
@@ -214,18 +217,21 @@ app.post("/api/sessions/:id/finish", (req, res) => {
 // finished a reading and a math session that day (settings.games.unlockAfterLearning). The server enforces both.
 function dressUpStatus(profileId: number) {
   const games = getProfile(profileId)?.settings.games;
-  if (!games?.dressUp) return null;
+  return games?.dressUp ? playStatus(profileId, "dressup", games.unlockAfterLearning) : null;
+}
+/** Today's learning and play time, and whether a game is open because of it. */
+function playStatus(profileId: number, kind: "dressup" | "chess", unlockAfterLearning: boolean) {
   const r = db
     .prepare(
       `SELECT COALESCE(SUM(kind = 'reading' AND finished_at IS NOT NULL AND date(finished_at,'localtime') = date('now','localtime')),0) reading,
               COALESCE(SUM(kind = 'math' AND finished_at IS NOT NULL AND date(finished_at,'localtime') = date('now','localtime')),0) math,
-              COALESCE(SUM(CASE WHEN kind = 'dressup' AND date(started_at,'localtime') = date('now','localtime') THEN duration_ms END),0) ms
+              COALESCE(SUM(CASE WHEN kind = ? AND date(started_at,'localtime') = date('now','localtime') THEN duration_ms END),0) ms
        FROM sessions WHERE profile_id = ? AND started_at > datetime('now','-7 days')`,
     )
-    .get(profileId) as Row;
+    .get(kind, profileId) as Row;
   const readingDone = r.reading > 0;
   const mathDone = r.math > 0;
-  return { unlocked: !games.unlockAfterLearning || (readingDone && mathDone), readingDone, mathDone, msToday: r.ms as number };
+  return { unlocked: !unlockAfterLearning || (readingDone && mathDone), readingDone, mathDone, msToday: r.ms as number };
 }
 /** Why this child cannot play right now, or null. */
 function dressUpRefusal(profileId: number) {
@@ -284,10 +290,62 @@ app.delete("/api/outfits/:id", (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Chess ----------
+function chessStatus(profileId: number) {
+  const c = getProfile(profileId)?.settings.chess;
+  return c?.enabled ? playStatus(profileId, "chess", c.unlockAfterLearning) : null;
+}
+function chessRefusal(profileId: number) {
+  const st = chessStatus(profileId);
+  if (!st) return "Chess is turned off";
+  return st.unlocked ? null : "Finish a reading and a math session first";
+}
+function chessProgress(profileId: number) {
+  const row = db.prepare("SELECT state_json FROM chess_progress WHERE profile_id = ?").get(profileId) as Row | undefined;
+  return cleanProgress(row ? JSON.parse(row.state_json) : null);
+}
+const LessonId = z.enum(LESSONS.map((l) => l.id) as [string, ...string[]]);
+const LevelN = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
+const ChessActionBody = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("step"), lesson: LessonId, step: z.number().int().min(0).max(100) }),
+  z.object({ type: z.literal("finish"), lesson: LessonId, stars: z.number().int().min(0).max(3) }),
+  z.object({ type: z.literal("answer"), skill: z.enum(Object.keys(SKILLS) as [Skill, ...Skill[]]), ok: z.boolean() }),
+  z.object({
+    type: z.literal("save"),
+    game: z.object({ level: LevelN, color: z.enum(["w", "b"]), moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).max(1000) }).nullable(),
+  }),
+  z.object({ type: z.literal("game"), level: LevelN, result: z.enum(["win", "loss", "draw"]), moves: z.number().int().min(0).max(1000) }),
+  z.object({ type: z.literal("theme"), theme: z.enum(THEMES as [string, ...string[]]) }),
+  z.object({ type: z.literal("startAt"), lesson: LessonId }),
+  z.object({ type: z.literal("reset") }),
+]);
+app.get("/api/profiles/:id/chess", (req, res) => {
+  const id = Number(req.params.id);
+  if (!getProfile(id)) return res.status(404).json({ error: "Not found" });
+  // status is null when a parent turned chess off; progress still shows in the parent area
+  res.json({ status: chessStatus(id), progress: chessProgress(id) });
+});
+app.post("/api/profiles/:id/chess", (req, res) => {
+  const id = Number(req.params.id);
+  if (!getProfile(id)) return res.status(404).json({ error: "Not found" });
+  const a = ChessActionBody.safeParse(req.body);
+  if (!a.success) return res.status(400).json({ error: "Unknown chess action" });
+  const fromParent = a.data.type === "startAt" || a.data.type === "reset";
+  const refusal = fromParent ? null : chessRefusal(id);
+  if (refusal) return res.status(403).json({ error: refusal });
+  const next = applyChess(chessProgress(id), a.data as ChessAction);
+  db.prepare(
+    "INSERT INTO chess_progress (profile_id, state_json) VALUES (?, ?) ON CONFLICT(profile_id) DO UPDATE SET state_json = excluded.state_json, updated_at = datetime('now')",
+  ).run(id, JSON.stringify(next));
+  res.json(next);
+});
+
 // ---------- rewards & stats ----------
+// Dress Up never counts as learning. A chess visit counts as a learning activity once it earns a star.
+const LEARNING = "(kind NOT IN ('dressup','chess') OR (kind = 'chess' AND stars > 0))";
 function streak(profileId: number) {
   const days = (
-    db.prepare("SELECT DISTINCT date(finished_at, 'localtime') d FROM sessions WHERE profile_id = ? AND kind != 'dressup' AND finished_at IS NOT NULL ORDER BY d DESC").all(profileId) as Row[]
+    db.prepare(`SELECT DISTINCT date(finished_at, 'localtime') d FROM sessions WHERE profile_id = ? AND ${LEARNING} AND finished_at IS NOT NULL ORDER BY d DESC`).all(profileId) as Row[]
   ).map((r) => r.d as string);
   let n = 0;
   const day = new Date();
@@ -311,8 +369,9 @@ app.get("/api/profiles/:id/stats", (req, res) => {
   const q = (sql: string, ...args: unknown[]) => db.prepare(sql).all(id, ...args) as Row[];
   res.json({
     perDay: q(
-      `SELECT date(started_at,'localtime') day, SUM(kind != 'dressup') sessions,
-              ROUND(COALESCE(SUM(CASE WHEN kind != 'dressup' THEN duration_ms END),0)/60000.0,1) minutes,
+      `SELECT date(started_at,'localtime') day, SUM(${LEARNING}) sessions,
+              ROUND(COALESCE(SUM(CASE WHEN ${LEARNING} THEN duration_ms END),0)/60000.0,1) minutes,
+              ROUND(COALESCE(SUM(CASE WHEN kind = 'chess' THEN duration_ms END),0)/60000.0,1) chess,
               ROUND(COALESCE(SUM(CASE WHEN kind = 'dressup' THEN duration_ms END),0)/60000.0,1) dressup,
               ROUND(AVG(CASE WHEN kind='reading' THEN accuracy END)*100) reading, ROUND(AVG(CASE WHEN kind='math' THEN accuracy END)*100) math
        FROM sessions WHERE profile_id = ? AND finished_at IS NOT NULL AND started_at > datetime('now','-30 days') GROUP BY day ORDER BY day`,
@@ -335,7 +394,8 @@ app.get("/api/profiles/:id/stats", (req, res) => {
     ),
     totals: db
       .prepare(
-        `SELECT SUM(kind != 'dressup') sessions, ROUND(COALESCE(SUM(CASE WHEN kind != 'dressup' THEN duration_ms END),0)/60000.0) minutes,
+        `SELECT SUM(${LEARNING}) sessions, ROUND(COALESCE(SUM(CASE WHEN ${LEARNING} THEN duration_ms END),0)/60000.0) minutes,
+                ROUND(COALESCE(SUM(CASE WHEN kind = 'chess' THEN duration_ms END),0)/60000.0) chessMinutes,
                 ROUND(COALESCE(SUM(CASE WHEN kind = 'dressup' THEN duration_ms END),0)/60000.0) dressupMinutes, COALESCE(SUM(stars),0) stars,
                 COALESCE(SUM(completed_puzzle),0) puzzles FROM sessions WHERE profile_id=? AND finished_at IS NOT NULL`,
       )
